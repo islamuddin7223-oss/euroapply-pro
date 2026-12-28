@@ -1,11 +1,12 @@
+import argon2 from 'argon2';
 import { scrypt, randomBytes, timingSafeEqual, createHash, createHmac } from 'node:crypto';
 const derive = (p: string, s: Buffer) => new Promise<Buffer>((ok, no) =>
   scrypt(p, s, 64, (e, k) => (e ? no(e) : ok(k))));
-export const hashPassword = async (p: string) => {
-  const s = randomBytes(16);
-  return `${s.toString('hex')}:${(await derive(p, s)).toString('hex')}`;
-};
+export const hashPassword = (p: string) =>
+  argon2.hash(p, { type: argon2.argon2id, memoryCost: 19456, timeCost: 2, parallelism: 1 });
 export const verifyPassword = async (p: string, stored: string) => {
+  if (stored.startsWith('$argon2')) return argon2.verify(stored, p);
+  // older scrypt hashes; upgraded at next login
   const [s, k] = stored.split(':');
   return timingSafeEqual(await derive(p, Buffer.from(s, 'hex')), Buffer.from(k, 'hex'));
 };

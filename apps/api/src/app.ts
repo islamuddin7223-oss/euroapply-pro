@@ -11,13 +11,25 @@ export function createApp(db: pg.Pool, workerSecret = '') {
   const audit = (id: string, action: string) =>
     db.query('insert into audit_log (user_id, action) values ($1,$2)', [id, action]);
   const token = (req: Request) => /(?:^|;\s*)sid=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1] ?? '';
-  const only = (role: string) => (req: Request, res: Response, next: NextFunction) => {
-    db.query(`select u.id, u.role from sessions s join users u on u.id=s.user_id
-      where s.token_hash=$1 and s.expires_at>now()`, [auth.sha256(token(req))]).then(r => {
+  const csrfFor = (t: string) => auth.sha256('csrf:' + t);
+  const origin = process.env.APP_ORIGIN ?? 'http://localhost:5173';
+  const cookie = { httpOnly: true, sameSite: 'strict', secure: true, path: '/' } as const;
+  const dummy = auth.hashPassword('unused-dummy-password');
+  app.use((req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    const o = req.get('origin');
+    if (!['GET', 'HEAD'].includes(req.method) && o && o !== origin) return res.status(403).json({ error: 'BAD_ORIGIN' });
+    next();
+  });
+  const only = (...roles: string[]) => (req: Request, res: Response, next: NextFunction) => {
+    db.query(`update sessions s set last_seen_at=now() from users u where u.id=s.user_id and s.token_hash=$1
+      and s.expires_at>now() and s.last_seen_at > now() - interval '30 minutes' returning u.id, u.role, u.email`, [auth.sha256(token(req))]).then(r => {
       const user = r.rows[0];
       if (!user) return res.status(401).json({ error: 'UNAUTHENTICATED' });
-      if (user.role !== role) return res.status(403).json({ error: 'FORBIDDEN' });
-      res.locals.userId = user.id; next();
+      if (req.method !== 'GET' && req.get('x-csrf-token') !== csrfFor(token(req)))
+        return res.status(403).json({ error: 'CSRF' });
+      if (!roles.includes(user.role)) return res.status(403).json({ error: 'FORBIDDEN' });
+      res.locals.userId = user.id; res.locals.user = user; next();
     }).catch(next);
   };
   const tries = new Map<string, { n: number; until: number }>(); // single-process limiter
@@ -44,19 +56,33 @@ export function createApp(db: pg.Pool, workerSecret = '') {
   }));
   app.post('/auth/login', limit, h(async (req, res) => {
     if (!credentials(req.body)) return res.status(400).json({ error: 'INVALID_INPUT' });
-    const u = (await db.query('select id, password_hash from users where email=$1',
-      [req.body.email.toLowerCase()])).rows[0];
-    if (!u || !(await auth.verifyPassword(req.body.password, u.password_hash)))
-      return res.status(401).json({ error: 'BAD_CREDENTIALS' });
+    const email = req.body.email.toLowerCase(), key = auth.sha256(`${email}|${req.ip}`);
+    // counted before checking, so parallel guesses cannot slip past
+    const n = (await db.query(`insert into login_attempts values ($1, 1, now() + interval '15 minutes')
+      on conflict (key) do update set
+        failures = case when login_attempts.reset_at < now() then 1 else login_attempts.failures + 1 end,
+        reset_at = case when login_attempts.reset_at < now() then excluded.reset_at else login_attempts.reset_at end
+      returning failures`, [key])).rows[0].failures;
+    if (n > 5) return res.status(429).json({ error: 'RATE_LIMITED' });
+    const u = (await db.query('select id, password_hash from users where email=$1', [email])).rows[0];
+    const ok = await auth.verifyPassword(req.body.password, u?.password_hash ?? await dummy);
+    if (!u || !ok) return res.status(401).json({ error: 'BAD_CREDENTIALS' });
+    await db.query('delete from login_attempts where key=$1', [key]);
+    if (!u.password_hash.startsWith('$argon2'))
+      await db.query('update users set password_hash=$1 where id=$2', [await auth.hashPassword(req.body.password), u.id]);
+    await db.query('delete from sessions where token_hash=$1 or expires_at < now()', [auth.sha256(token(req))]);
     const t = auth.newToken();
-    await db.query(`insert into sessions values ($1,$2, now() + interval '12 hours')`, [auth.sha256(t), u.id]);
+    await db.query(`insert into sessions (token_hash, user_id, expires_at) values ($1,$2, now() + interval '12 hours')`, [auth.sha256(t), u.id]);
     await audit(u.id, 'login');
-    res.cookie('sid', t, { httpOnly: true, sameSite: 'strict', maxAge: 43_200_000,
-      secure: process.env.NODE_ENV === 'production' }).json({ ok: true });
+    res.cookie('sid', t, { ...cookie, maxAge: 43_200_000 }).json({ ok: true });
   }));
-  app.post('/auth/logout', h(async (req, res) => {
+  app.get('/auth/me', only('candidate', 'admin'), h(async (req, res) => {
+    const { email, role } = res.locals.user;
+    res.json({ email, role, csrf: csrfFor(token(req)) });
+  }));
+  app.post('/auth/logout', only('candidate', 'admin'), h(async (req, res) => {
     await db.query('delete from sessions where token_hash=$1', [auth.sha256(token(req))]);
-    res.clearCookie('sid').json({ ok: true });
+    res.clearCookie('sid', cookie).json({ ok: true });
   }));
   app.get('/me/profile', only('candidate'), h(async (_req, res) => {
     const r = await db.query('select * from candidate_profiles where user_id=$1', [res.locals.userId]);

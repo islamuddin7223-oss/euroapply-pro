@@ -14,11 +14,16 @@ users 1-1 candidate_profiles; users 1-n sessions; users 1-n audit_log; worker_no
 | notifications | user |
 
 # Authentication
-- Own server-side sessions: scrypt password hashes, random token in an HttpOnly SameSite=Strict cookie, only its SHA-256 stored, 12 h expiry.
-- auth.ts has no SQL; storage is in server code, so the method can be replaced.
-- Alternative: Keycloak (OIDC, MFA, reset built in) but another server to run. Reconsider before launch.
-- Roles: candidate, admin (set only in the database). Workers are not users: HMAC-signed requests with timestamp and one-time nonce.
-- Missing: email verification, password reset, MFA. Registration reveals whether an email exists. Needs security review.
+- Server-side sessions; only the token's SHA-256 is stored. Cookie: HttpOnly, Secure, SameSite=Strict.
+- 30 min idle and 12 h absolute expiry; new token at each login; a role change ends sessions.
+- CSRF: per-session header token plus Origin check (set APP_ORIGIN).
+- Argon2id (19 MiB, 2 iterations, parallelism 1).
+- Brute force: 5 tries per email and IP per 15 min; 20 register/login requests per IP per minute (in memory).
+- Roles: candidate, admin. Workers use HMAC-signed requests with a one-time nonce.
+
+## Outstanding before real users
+Email verification, password recovery, MFA; account-wide throttling against many-IP guessing; shared rate limiter and
+trusted-proxy setting when deployed; registration reveals whether an email exists; security review.
 
 # Backup and recovery
 `DATABASE_URL=... scripts/backup.sh file.dump`, then restore into a NEW empty database:
