@@ -1,8 +1,9 @@
 import express, { type Request, type Response, type NextFunction } from 'express';
 import type pg from 'pg';
+import { cvRoutes, type CvOptions } from './cv.js';
 import * as auth from './auth.js';
 
-export function createApp(db: pg.Pool, workerSecret = '') {
+export function createApp(db: pg.Pool, workerSecret = '', cv?: CvOptions) {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '50kb', verify: (req, _res, buf) => { (req as any).raw = buf.toString(); } }));
@@ -105,6 +106,7 @@ export function createApp(db: pg.Pool, workerSecret = '') {
     res.json((await db.query(`select id, email, created_at from users where role='candidate'
       order by created_at desc limit 50`)).rows);
   }));
+  if (cv) cvRoutes(app, db, only, h, audit, cv);
   app.post('/worker/ping', h(async (req, res) => {
     const [ts, nonce, sig] = ['x-timestamp', 'x-nonce', 'x-signature'].map(n => req.get(n) ?? '');
     if (!auth.validSignature(workerSecret, ts, nonce, (req as any).raw ?? '', sig))
@@ -115,7 +117,7 @@ export function createApp(db: pg.Pool, workerSecret = '') {
   }));
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
     console.error(err.message);
-    res.status(err.status ?? 500).json({ error: err.status ? 'BAD_REQUEST' : 'INTERNAL' });
+    res.status(err.status ?? 500).json({ error: err.status === 413 ? 'TOO_LARGE' : err.status ? 'BAD_REQUEST' : 'INTERNAL' });
   });
   return app;
 }

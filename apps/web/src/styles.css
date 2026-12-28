@@ -18,3 +18,4 @@ label { display:grid; gap:.3rem; } input { font:inherit; padding:.6rem; border:1
 .error { color:var(--bad); margin:0; } footer { padding:1.5rem 5vw; font-size:.9rem; border-top:1px solid var(--line); }
 .grid, .steps { display:grid; gap:1rem; grid-template-columns:repeat(auto-fit,minmax(14rem,1fr)); }
 .steps { padding:0; list-style-position:inside; } .steps li { border-top:4px solid var(--sea); padding-top:.5rem; } .steps b { margin-right:.3rem; }
+textarea { font:inherit; padding:.6rem; border:1px solid #6b7f8f; border-radius:6px; width:100%; } form.wide { max-width:44rem; margin:1rem 0; }
