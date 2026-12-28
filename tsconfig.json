@@ -1,2 +1,2 @@
 {"compilerOptions":{"target":"ES2022","module":"NodeNext","strict":true,"outDir":"dist","rootDir":".","types":["node"]},
-"include":["packages/*/src","packages/*/test","apps/api/src"]}
+"include":["packages/*/src","packages/*/test","apps/api/src","apps/api/test"]}

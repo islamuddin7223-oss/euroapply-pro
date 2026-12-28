@@ -1,4 +1,2 @@
 # Open questions
-## Database
-Why: shapes all stored data. Options: Firestore, PostgreSQL. Recommended: Firestore.
-Decision: pending. Impact: Milestone 2 persistence.
+None blocking. Before launch: authentication provider (see DATABASE_AND_AUTH.md).
