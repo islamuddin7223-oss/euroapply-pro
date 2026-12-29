@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError } from './api';
+import { JobsPage } from './Jobs';
 import { CvPage } from './Cv';
 
 type User = { email: string; role: string };
@@ -23,10 +24,10 @@ export function App() {
     setUser(null); go('login');
   };
   const signedIn = async () => { setNotice(''); setUser(await api<User>('/auth/me')); go('dashboard'); };
-  const priv = page === 'dashboard' || page === 'profile' || page === 'cv';
+  const priv = page === 'dashboard' || page === 'profile' || page === 'cv' || page === 'jobs';
   return (<>
     <header><a className="brand" href="#">EuroApply Pro</a><nav aria-label="Main">
-      {user ? <><a href="#dashboard">Dashboard</a><a href="#profile">Profile</a><a href="#cv">CV</a><button className="link" onClick={logout}>Sign out</button></>
+      {user ? <><a href="#dashboard">Dashboard</a><a href="#profile">Profile</a><a href="#cv">CV</a><a href="#jobs">Jobs</a><button className="link" onClick={logout}>Sign out</button></>
         : <><a href="#login">Sign in</a><a href="#register">Create account</a></>}
     </nav></header>
     <main>
@@ -34,6 +35,7 @@ export function App() {
         : page === 'register' ? <Auth key="r" register done={signedIn} />
         : page === 'login' || (priv && !user) ? <Auth key="l" notice={notice} done={signedIn} />
         : priv && user!.role !== 'candidate' ? <p>The admin console is not built yet.</p>
+        : page === 'jobs' ? <JobsPage />
         : page === 'cv' ? <CvPage />
         : page === 'dashboard' ? <Dashboard expired={expired} />
         : page === 'profile' ? <ProfileForm expired={expired} />
@@ -100,7 +102,7 @@ function Dashboard({ expired }: { expired: () => void }) {
       <section className="card"><h2>Profile</h2><p>{profile ? 'Your basic details are saved.' : 'Add your name to start your profile.'}</p>
         <a className="button" href="#profile">{profile ? 'Edit profile' : 'Create profile'}</a></section>
       <section className="card"><h2>CV</h2><p>Upload, review and export your CV.</p><a className="button" href="#cv">Manage CV</a></section>
-      <section className="card"><h2>Applications</h2><p>Job matching and applications are not available yet.</p></section>
+      <section className="card"><h2>Applications</h2><p>Matching and applications are not available yet.</p><a className="button" href="#jobs">Browse jobs</a></section>
     </div>
   </>);
 }

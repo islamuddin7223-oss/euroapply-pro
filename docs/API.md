@@ -11,6 +11,8 @@ Session cookie `sid`; send `x-csrf-token` (from /auth/me) on every signed-in POS
 | POST /me/cv/versions/:id/approve | {confirmed: [every extracted field key]} |
 | GET /me/cv/versions/:id/pdf | export |
 | DELETE /me/cv | delete all CV versions and files |
+| GET /jobs | listed Portugal jobs (100 newest) |
+| POST /admin/sources; POST /admin/sources/:id/sync | {vendor, site, employer, region, permissionEvidence}; sync once an hour |
 | GET /admin/candidates; POST /worker/ping | admin list; signed worker check |
 
 `data`: personal{fullName,email,phone,address,nationality,summary}; arrays employment, education, skills, languages,

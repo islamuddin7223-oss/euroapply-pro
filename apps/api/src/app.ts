@@ -1,9 +1,10 @@
 import express, { type Request, type Response, type NextFunction } from 'express';
 import type pg from 'pg';
 import { cvRoutes, type CvOptions } from './cv.js';
+import { jobRoutes } from './jobs.js';
 import * as auth from './auth.js';
 
-export function createApp(db: pg.Pool, workerSecret = '', cv?: CvOptions) {
+export function createApp(db: pg.Pool, workerSecret = '', cv?: CvOptions, jobFetch?: typeof fetch) {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '50kb', verify: (req, _res, buf) => { (req as any).raw = buf.toString(); } }));
@@ -107,6 +108,7 @@ export function createApp(db: pg.Pool, workerSecret = '', cv?: CvOptions) {
       order by created_at desc limit 50`)).rows);
   }));
   if (cv) cvRoutes(app, db, only, h, audit, cv);
+  jobRoutes(app, db, only, h, audit, jobFetch);
   app.post('/worker/ping', h(async (req, res) => {
     const [ts, nonce, sig] = ['x-timestamp', 'x-nonce', 'x-signature'].map(n => req.get(n) ?? '');
     if (!auth.validSignature(workerSecret, ts, nonce, (req as any).raw ?? '', sig))

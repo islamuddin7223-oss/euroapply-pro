@@ -20,3 +20,4 @@ label { display:grid; gap:.3rem; } input { font:inherit; padding:.6rem; border:1
 .steps { padding:0; list-style-position:inside; } .steps li { border-top:4px solid var(--sea); padding-top:.5rem; } .steps b { margin-right:.3rem; }
 textarea { font:inherit; padding:.6rem; border:1px solid #6b7f8f; border-radius:6px; width:100%; } form.wide { max-width:44rem; margin:1rem 0; }
 fieldset { border:1px solid var(--line); border-radius:8px; display:grid; gap:1rem; } .entry { display:grid; gap:.6rem; border-bottom:1px solid var(--line); padding-bottom:.8rem; } .check { display:flex; align-items:center; font-size:.9rem; } .check input { width:auto; }
+article.card { margin-bottom:1rem; overflow-wrap:anywhere; } .pre { white-space:pre-wrap; }
