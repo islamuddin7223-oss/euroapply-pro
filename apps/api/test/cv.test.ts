@@ -1,14 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
+import { mkdtemp, writeFile, mkdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import pg from 'pg';
 import JSZip from 'jszip';
 import PDFDocument from 'pdfkit';
 import { createApp } from '../src/app.js';
-import { vault, readText } from '../src/files.js';
+import { vault, readText, detect, clamav } from '../src/files.js';
 
-const lines = ['Test Person', 'test@example.test', '+000 1234 56789', 'Work Experience', 'Welder at Example Works', 'Skills', 'Welding'];
+const lines = ['Test Person', 'test@example.test', '+000 1234 56789', 'Work Experience', 'Welder at Example Works, Portugal', 'Jan 2020 - Present', 'Repaired frames', 'Skills', 'Welding'];
 const docx = async (ls: string[]) => {
   const z = new JSZip();
   z.file('[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>');
@@ -45,11 +45,14 @@ test('CV upload, review, versions, export and isolation', async () => {
     assert.equal(await upload(a, file), 201);
     assert.equal(await upload(a, file), 409);
     let [v1] = await versions(a);
-    assert.equal(v1.data.fullName, 'Test Person');
-    assert.equal(v1.data.experience, 'Welder at Example Works');
-    assert.equal(v1.data.education, '');
+    const job = v1.data.employment[0];
+    assert.deepEqual([job.jobTitle, job.employer, job.country, job.startDate, job.endDate, job.responsibilities],
+      ['Welder', 'Example Works', 'Portugal', '2020-01', 'present', 'Repaired frames']);
+    assert.equal(v1.data.education.length, 0);
+    assert.equal(v1.data.meta['personal.email'].confidence, 0.95);
+    assert.equal((await db.query('select employer from cv_employment where version_id=$1', [v1.id])).rows[0].employer, 'Example Works');
     assert.equal(await upload(a, await pdf(lines)), 201);
-    assert.equal((await versions(a))[0].data.skills, 'Welding');
+    assert.equal((await versions(a))[0].data.skills[0].name, 'Welding');
     assert.equal(await upload(a, Buffer.from('name,email\nrenamed text,x')), 415);
     const zip = new JSZip(); zip.file('a.txt', 'x');
     assert.equal(await upload(a, await zip.generateAsync({ type: 'nodebuffer' })), 415);
@@ -59,15 +62,20 @@ test('CV upload, review, versions, export and isolation', async () => {
     assert.equal(await upload({ cookie: a.cookie }, file), 403);
 
     const top = (await versions(a))[0];
-    assert.equal((await call(`/me/cv/versions/${top.id}/approve`, a, 'POST', {})).status, 200);
+    assert.equal((await call(`/me/cv/versions/${top.id}/approve`, a, 'POST', {})).status, 400);
+    const confirmed = Object.keys(top.data.meta);
+    assert.equal((await call(`/me/cv/versions/${top.id}/approve`, a, 'POST', { confirmed })).status, 200);
     assert.equal((await versions(a))[0].current, true);
-    const edit = { baseVersion: 2, data: { ...top.data, skills: 'Welding, rigging' } };
+    const edit = { baseVersion: 2, data: { ...top.data, skills: [{ ...top.data.skills[0], name: 'rigging' }] } };
     assert.equal((await call('/me/cv/versions', a, 'POST', edit)).status, 201);
     assert.equal((await call('/me/cv/versions', a, 'POST', edit)).status, 409);
     const after = await versions(a);
-    assert.deepEqual(after[0].changed, ['skills']);
+    const sid = top.data.skills[0].id;
+    assert.deepEqual(after[0].changed, [`${sid}.name`]);
+    assert.equal(after[0].data.meta[`${sid}.name`].source, 'candidate');
+    assert.equal(after[0].data.meta['personal.email'].confidence, 0.95);
     assert.equal(after.some(v => v.current), false);
-    assert.equal(after[1].data.skills, 'Welding');
+    assert.equal(after[1].data.skills[0].name, 'Welding');
     await assert.rejects(db.query(`update cv_versions set data='{}' where id=$1`, [top.id]), /immutable/);
 
     v1 = after[after.length - 1];
@@ -82,5 +90,37 @@ test('CV upload, review, versions, export and isolation', async () => {
     await mkdir('/tmp/shots', { recursive: true }); await writeFile('/tmp/shots/export.pdf', out);
     await writeFile('/tmp/shots/sample.docx', file);
     assert.match(await readText(out, 'pdf'), /rigging/);
+
+    // macros, and an archive that lies about its expanded size
+    const macro = await JSZip.loadAsync(file); macro.file('word/vbaProject.bin', 'x');
+    assert.equal(detect(await macro.generateAsync({ type: 'nodebuffer' })), null);
+    const bomb = await JSZip.loadAsync(file); bomb.file('word/big.bin', Buffer.alloc(30_000_000));
+    const z = await bomb.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    for (let i = z.indexOf('PK\x01\x02'); i >= 0; i = z.indexOf('PK\x01\x02', i + 4)) z.writeUInt32LE(1, i + 24);
+    assert.equal(detect(z), null);
+    await assert.rejects(readText(file, 'docx', { timeoutMs: 1 }), /timeout/);
+
+    // real clamscan with a test-only signature
+    await writeFile(`${dir}/t.ndb`, `Test.Marker:0:*:${Buffer.from('EUROAPPLY-SCAN-TEST').toString('hex')}\n`);
+    const scan = clamav('clamscan', `${dir}/t.ndb`);
+    assert.equal(await scan(Buffer.from('ordinary')), 'clean');
+    assert.equal(await scan(Buffer.from('xx EUROAPPLY-SCAN-TEST')), 'infected');
+    await assert.rejects(clamav('/nonexistent')(Buffer.from('x')));
+    for (const broken of [{ store: opts.store }, { store: opts.store, scan: clamav('/nonexistent') }]) {
+      const s2 = createApp(db, '', broken).listen(0);
+      const r = await fetch(`http://127.0.0.1:${(s2.address() as any).port}/me/cv/uploads`, { method: 'POST',
+        headers: { 'content-type': 'application/octet-stream', ...b }, body: new Uint8Array(file) });
+      assert.equal(r.status, 503); s2.close();
+    }
+    // encrypted at rest, then deletion
+    const id = v1.source_upload_id, stored = await readFile(`${dir}/${id}`);
+    assert.equal(stored.includes('PK\x03\x04') || stored.includes('word/document.xml'), false);
+    assert.equal((await call(`/me/cv/uploads/${id}`, b, 'DELETE')).status, 404);
+    assert.equal((await call(`/me/cv/uploads/${id}`, a, 'DELETE')).status, 200);
+    await assert.rejects(readFile(`${dir}/${id}`));
+    assert.equal((await call(`/me/cv/uploads/${id}/file`, a)).status, 404);
+    assert.equal((await call('/me/cv', a, 'DELETE')).status, 200);
+    assert.deepEqual(await versions(a), []);
+    assert.equal((await db.query('select count(*)::int as n from cv_employment')).rows[0].n, 0);
   } finally { server.close(); await db.end(); }
 });

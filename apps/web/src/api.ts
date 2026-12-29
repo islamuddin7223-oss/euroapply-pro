@@ -6,6 +6,7 @@ const MESSAGES: Record<string, string> = {
   TOO_LARGE: 'The file is larger than 5 MB.', SCANNER_UNAVAILABLE: 'Uploads are off because virus scanning is not available.',
   MALWARE_DETECTED: 'The file was rejected by the virus scan.', UNREADABLE_FILE: 'The file could not be read.',
   VERSION_CONFLICT: 'A newer version exists. Reload before saving.', MISSING_REQUIRED: 'Add a name and email, save, then approve.',
+  UNCONFIRMED_FIELDS: 'Tick every extracted field after checking it, then approve.',
   UNAUTHENTICATED: 'Your session ended. Sign in again.',
 };
 export class ApiError extends Error { constructor(public code: string) { super(MESSAGES[code] ?? 'Something went wrong. Try again.'); } }

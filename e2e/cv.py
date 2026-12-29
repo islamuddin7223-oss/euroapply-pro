@@ -9,6 +9,7 @@ with sync_playwright() as p:
     page.set_input_files('input[type=file]', '/tmp/shots/sample.docx')
     expect(page.get_by_text('Version 1: draft')).to_be_visible()
     page.screenshot(path='/tmp/shots/review.png')
+    for box in page.get_by_role('checkbox').all(): box.check()
     page.click('text=Approve version 1'); expect(page.get_by_text('Version 1: approved')).to_be_visible()
     page.fill('[name=summary]', 'Edited'); page.click('text=Save as new version')
     expect(page.get_by_text('Version 2: draft')).to_be_visible()
